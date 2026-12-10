@@ -1,0 +1,58 @@
+name: fetch-plaza
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/fetch.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch all plugin payloads
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+          base = 'https://hghubx-plaza.vercel.app'
+          catalog = json.load(open('catalog.json', encoding='utf-8'))
+          items = catalog['items']
+          outdir = 'out/plugins'
+          os.makedirs(outdir, exist_ok=True)
+          ok, failed = 0, []
+          for i, item in enumerate(items, 1):
+              slug = item['slug']
+              path = os.path.join(outdir, slug + '.json')
+              good = False
+              for attempt in range(5):
+                  try:
+                      req = urllib.request.Request(base + '/s/' + slug + '.json', headers={'User-Agent': 'Mozilla/5.0'})
+                      with urllib.request.urlopen(req, timeout=40) as resp:
+                          data = resp.read()
+                      obj = json.loads(data.decode('utf-8'))
+                      if isinstance(obj, dict) and obj.get('manifest') and isinstance(obj.get('code'), str) and obj['code']:
+                          open(path, 'wb').write(data)
+                          good = True
+                          break
+                  except Exception as exc:
+                      print(i, slug, 'attempt', attempt + 1, repr(exc), flush=True)
+                  time.sleep(1.5)
+              if good:
+                  ok += 1
+                  print(i, slug, 'OK', len(data), flush=True)
+              else:
+                  failed.append(slug)
+                  print(i, slug, 'FAIL', flush=True)
+              time.sleep(0.4)
+          os.makedirs('out', exist_ok=True)
+          json.dump({'total': len(items), 'ok': ok, 'failed': failed}, open('out/status.json', 'w'), ensure_ascii=False, indent=2)
+          print('DONE', ok, '/', len(items), flush=True)
+          PY
+      - name: Commit
+        run: |
+          git config user.name 'Momo Audit'
+          git config user.email 'momo-audit@users.noreply.github.com'
+          git add out
+          git commit -m 'fetch plaza [skip ci]' || true
+          git push
